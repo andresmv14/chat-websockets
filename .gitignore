@@ -1,0 +1,11 @@
+# Secretos
+.env
+
+# Base de datos SQLite y sus archivos de WAL
+*.db
+*.db-shm
+*.db-wal
+
+# Binarios y cobertura
+/bin/
+coverage.out

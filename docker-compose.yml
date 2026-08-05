@@ -1,0 +1,63 @@
+# Reproduce el escenario del enunciado: dos instancias del chat detrás de un
+# balanceador, sincronizadas por Redis. Un usuario que cae en chat-1 y otro que
+# cae en chat-2 comparten sala.
+x-chat-env: &chat-env
+  PORT: "8080"
+  # Las dos instancias comparten el archivo SQLite: si cada una tuviera el suyo,
+  # una sala creada en chat-1 no existiría en chat-2. En producción este sería
+  # el punto en el que se cambia a Postgres.
+  DATABASE_DSN: /data/chat.db
+  JWT_SECRET: ${JWT_SECRET:?define JWT_SECRET en tu .env}
+  JWT_ISSUER: ${JWT_ISSUER:-auth-jwt}
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8000}
+  REDIS_ADDR: redis:6379
+  REDIS_CHANNEL: chat:events
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  chat-1:
+    build: .
+    # Las dos instancias comparten imagen: se construye una sola vez.
+    image: chat-ws:local
+    environment:
+      <<: *chat-env
+      INSTANCE_ID: chat-1
+    volumes:
+      - chat-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  chat-2:
+    image: chat-ws:local
+    environment:
+      <<: *chat-env
+      INSTANCE_ID: chat-2
+    volumes:
+      - chat-data:/data
+    depends_on:
+      chat-1:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+  balanceador:
+    image: nginx:1.27-alpine
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - chat-1
+      - chat-2
+
+volumes:
+  chat-data:
